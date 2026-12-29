@@ -5,6 +5,7 @@
 	import { PDFDocument, PDFName, PDFHexString, PDFString, PDFRef, decodePDFRawStream } from 'pdf-lib';
 	import { DEVICES, getDevicesByCategory } from '$lib/devices';
 	import { DEFAULT_CONFIG, type RapidInkConfig, type Habit, type Collection, type NavigationLink } from '$lib/config';
+	import { parseICalEvents } from '$lib/ical';
 	import { COUNTRIES, STATES, hasStates, getStatesForCountry } from '$lib/holidays';
 	import type { GeneratorProgress } from '$lib/pdf/generator';
 	import { extractHandwriting, attachHandwriting, compareConfigs, type HandwritingData, type ConfigDiff } from '$lib/pdf/upgrade';
@@ -482,36 +483,26 @@
 		const file = input.files[0];
 		const text = await file.text();
 
-		const events: typeof config.events = [];
-		const lines = text.split('\n');
-		let currentEvent: any = null;
-
-		for (const line of lines) {
-			if (line.startsWith('BEGIN:VEVENT')) {
-				currentEvent = {};
-			} else if (line.startsWith('END:VEVENT') && currentEvent) {
-				if (currentEvent.date && currentEvent.title) {
-					events.push({
-						date: currentEvent.date,
-						title: currentEvent.title,
-						allDay: true
-					});
-				}
-				currentEvent = null;
-			} else if (currentEvent) {
-				if (line.startsWith('DTSTART')) {
-					const match = line.match(/(\d{4})(\d{2})(\d{2})/);
-					if (match) {
-						currentEvent.date = `${match[1]}-${match[2]}-${match[3]}`;
-					}
-				} else if (line.startsWith('SUMMARY:')) {
-					currentEvent.title = line.substring(8).trim();
-				}
-			}
+		let events: typeof config.events;
+		try {
+			// Cover the planner year and the next, so changing the year by one doesn't need a re-import
+			events = parseICalEvents(text, {
+				from: `${config.year}-01-01`,
+				to: `${config.year + 1}-12-31`
+			});
+		} catch (error) {
+			console.error('Failed to parse calendar:', error);
+			alert('Could not read that calendar file');
+			return;
+		} finally {
+			input.value = '';
 		}
 
-		config.events = [...config.events, ...events];
-		alert(`Imported ${events.length} events`);
+		// Skip events that are already there, so importing again only adds what's missing
+		const existing = new Set(config.events.map((e) => `${e.date}|${e.title}`));
+		const added = events.filter((e) => !existing.has(`${e.date}|${e.title}`));
+		config.events = [...config.events, ...added];
+		alert(`Imported ${added.length} event days for ${config.year}-${config.year + 1}`);
 	}
 
 	// Clear imported template data
