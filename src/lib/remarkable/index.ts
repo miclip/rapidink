@@ -47,6 +47,7 @@ export {
 export type {
   PageAnchor,
   PageMappingResult,
+  AddedPage,
   CoordinateTransform,
   MigrationInput,
   MigrationOutput,
@@ -54,6 +55,7 @@ export type {
 
 export {
   buildPageMapping,
+  findAddedPages,
   mapStrokes,
   calculateTransform,
   transformStrokes,

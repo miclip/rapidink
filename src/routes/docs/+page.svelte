@@ -386,15 +386,14 @@ grep -r "Your Document Name" /home/root/.local/share/remarkable/xochitl/*.metada
 			</p>
 			<ul>
 				<li>Pages with matching anchors have their strokes transferred</li>
-				<li>If you change the year from 2025 to 2026, Jan 15 strokes move to the new Jan 15 page</li>
+				<li>Daily pages match on the full date, so keep the same year to keep daily handwriting</li>
 				<li>Notes pages, collections, and other sections are also mapped by anchor</li>
-				<li>Pages added manually on the device (not in the original template) cannot be migrated</li>
+				<li>Pages you added on the device are kept, next to the page they followed</li>
 			</ul>
 
 			<h3>Limitations</h3>
 			<ul>
-				<li>Pages added on the device itself cannot be migrated (no anchor exists)</li>
-				<li>If you remove a page type (e.g., disable weekly pages), that handwriting is lost</li>
+				<li>If you remove a page type (e.g., disable weekly pages), that handwriting isn't transferred. RapidInk tells you how many pages were affected</li>
 				<li>The upload script requires <code>sshpass</code> to be installed</li>
 			</ul>
 
