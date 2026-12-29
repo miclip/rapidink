@@ -656,10 +656,15 @@
 
 			deviceSyncStep = 'complete';
 
-			userMessage = {
-				type: 'success',
-				text: `Migrated ${result.summary.pagesWithStrokes} pages with handwriting out of ${result.summary.mappedPages} matched pages.`
-			};
+			const { pagesWithStrokes, addedPages, addedPagesWithStrokes, unmatchedPagesWithStrokes } = result.summary;
+			let text = `Migrated ${pagesWithStrokes + addedPagesWithStrokes} pages with handwriting.`;
+			if (addedPages > 0) {
+				text += ` Kept ${addedPages} pages you added on the device (${addedPagesWithStrokes} with handwriting).`;
+			}
+			if (unmatchedPagesWithStrokes > 0) {
+				text += ` ${unmatchedPagesWithStrokes} pages with handwriting were NOT migrated because the new template has no matching page. Check that the year and enabled sections match your old planner, and keep your original document.`;
+			}
+			userMessage = { type: unmatchedPagesWithStrokes > 0 ? 'warning' : 'success', text };
 		} catch (err) {
 			console.error('Device sync error:', err);
 			deviceSyncError = 'Migration failed: ' + (err as Error).message;

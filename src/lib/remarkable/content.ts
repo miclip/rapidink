@@ -32,6 +32,24 @@ export function serializeMetadata(metadata: DocumentMetadata): string {
   return JSON.stringify(metadata, null, 2);
 }
 
+/** Page entry in the CRDT-based .content format */
+interface CPage {
+  id: string;
+  idx?: { value: string };
+  redir?: { value: number };
+  deleted?: { value: number };
+}
+
+/** Pages added on the device have no redir, or -1 in the older format */
+function toRedir(value: number | undefined): number | null {
+  return typeof value === 'number' && value >= 0 ? value : null;
+}
+
+function compareIdx(a: string | undefined, b: string | undefined): number {
+  if (a === undefined || b === undefined || a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
 /**
  * Parse a .content file
  * Supports both the simple format and the newer CRDT-based format used by reMarkable devices
@@ -42,14 +60,20 @@ export function parseContent(json: string): DocumentContent {
   // Check for CRDT-based format (newer reMarkable firmware)
   // This format has cPages.pages[] with id fields instead of a simple pages array
   if (data.cPages && data.cPages.pages) {
-    const pages = data.cPages.pages.map((p: { id: string }) => p.id);
-    const pageCount = data.cPages.original?.value ?? pages.length;
+    const entries = (data.cPages.pages as CPage[])
+      .filter((p) => !p.deleted?.value)
+      .sort((a, b) => compareIdx(a.idx?.value, b.idx?.value));
+    const pages = entries.map((p) => p.id);
+    const redirs = entries.map((p) => toRedir(p.redir?.value));
 
     return {
       fileType: data.fileType ?? 'pdf',
       formatVersion: data.formatVersion ?? 2,
-      pageCount,
+      originalPageCount: data.cPages.original?.value,
+      pageCount: pages.length,
       pages,
+      // Without any redir values, pages follow the PDF order
+      redirs: entries.some((p) => p.redir) ? redirs : undefined,
       orientation: data.orientation,
       // Preserve raw data for round-tripping
       _raw: data,
@@ -71,6 +95,9 @@ export function parseContent(json: string): DocumentContent {
     originalPageCount: data.originalPageCount,
     pageCount: data.pageCount ?? 0,
     pages: data.pages ?? [],
+    redirs: Array.isArray(data.redirectionPageMap) && data.redirectionPageMap.length === data.pages?.length
+      ? data.redirectionPageMap.map(toRedir)
+      : undefined,
     pageTags: data.pageTags,
     sizeInBytes: data.sizeInBytes,
     tags: data.tags,
@@ -80,14 +107,20 @@ export function parseContent(json: string): DocumentContent {
   };
 }
 
+/** Two-letter idx values run from "ba" to "zz" */
+const MAX_TWO_LETTER_PAGES = 25 * 26;
+
 /**
  * Generate incrementing idx values: "ba", "bb", "bc", ..., "bz", "ca", ...
+ * Pages are ordered by comparing these as strings, so longer documents use three letters throughout.
  */
-function generateIdxValue(index: number): string {
-  // Start at "ba" (index 0), increment through alphabet
-  const firstChar = String.fromCharCode(98 + Math.floor(index / 26)); // 'b' = 98
-  const secondChar = String.fromCharCode(97 + (index % 26)); // 'a' = 97
-  return firstChar + secondChar;
+function generateIdxValue(index: number, pageCount: number): string {
+  const letter = (n: number) => String.fromCharCode(97 + n);
+  const lastTwo = (n: number) => letter(Math.floor(n / 26) % 26) + letter(n % 26);
+  if (pageCount <= MAX_TWO_LETTER_PAGES) {
+    return lastTwo(index + 26); // Start at "ba"
+  }
+  return letter(1 + Math.floor(index / 676)) + lastTwo(index); // Start at "baa"
 }
 
 /**
@@ -104,23 +137,24 @@ export function serializeContent(content: DocumentContent): string {
     },
     original: {
       timestamp: "1:1",
-      value: content.pageCount
+      value: content.originalPageCount ?? content.pageCount
     },
-    pages: content.pages.map((id, index) => ({
-      id,
-      idx: {
-        timestamp: "1:2",
-        value: generateIdxValue(index)
-      },
-      redir: {
-        timestamp: "1:2",
-        value: index
-      },
-      template: {
-        timestamp: "1:2",
-        value: "Blank"
-      }
-    })),
+    pages: content.pages.map((id, index) => {
+      const redir = content.redirs ? content.redirs[index] : index;
+      return {
+        id,
+        idx: {
+          timestamp: "1:2",
+          value: generateIdxValue(index, content.pages.length)
+        },
+        // Pages without a PDF page behind them have no redir
+        ...(typeof redir === 'number' && { redir: { timestamp: "1:2", value: redir } }),
+        template: {
+          timestamp: "1:2",
+          value: "Blank"
+        }
+      };
+    }),
     uuids: []
   };
 

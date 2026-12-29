@@ -16,10 +16,65 @@ export interface PageAnchor {
 export interface PageMappingResult {
   oldPageUuid: string;
   newPageUuid: string;
+  /** Page index in the old PDF */
   oldPageIndex: number;
+  /** Page index in the new PDF */
   newPageIndex: number;
   anchor: string;
   hasStrokes: boolean;
+}
+
+/** A page the user added on the device, to be carried over to the new document */
+export interface AddedPage {
+  oldPageUuid: string;
+  /** New PDF page to insert it after, or -1 for the start of the document */
+  insertAfter: number;
+  /** New PDF page shown behind the strokes, or null for a blank page */
+  redir: number | null;
+}
+
+/**
+ * Find the device page for each page of the PDF.
+ * Pages added on the device shift the ones after them, so position alone isn't reliable.
+ */
+function getTemplatePages(content: DocumentContent): Map<number, string> {
+  const templatePages = new Map<number, string>();
+  content.pages.forEach((uuid, position) => {
+    const pdfIndex = content.redirs ? content.redirs[position] : position;
+    // Copies of a page share its PDF page: the first is the original
+    if (typeof pdfIndex === 'number' && !templatePages.has(pdfIndex)) {
+      templatePages.set(pdfIndex, uuid);
+    }
+  });
+  return templatePages;
+}
+
+/**
+ * Find the pages added on the device and where they belong in the new template.
+ * Copies follow the page they show; blank pages follow the closest earlier page that was mapped.
+ */
+export function findAddedPages(oldContent: DocumentContent, mapping: PageMappingResult[]): AddedPage[] {
+  if (!oldContent.redirs) return [];
+
+  const templateUuids = new Set(getTemplatePages(oldContent).values());
+  const newIndexByOldIndex = new Map(mapping.map((m) => [m.oldPageIndex, m.newPageIndex]));
+  const added: AddedPage[] = [];
+  let lastMapped = -1;
+
+  oldContent.pages.forEach((uuid, position) => {
+    const pdfIndex = oldContent.redirs![position];
+    const newIndex = typeof pdfIndex === 'number' ? newIndexByOldIndex.get(pdfIndex) : undefined;
+
+    if (templateUuids.has(uuid)) {
+      if (newIndex !== undefined) lastMapped = newIndex;
+    } else if (typeof pdfIndex !== 'number') {
+      added.push({ oldPageUuid: uuid, insertAfter: lastMapped, redir: null });
+    } else if (newIndex !== undefined) {
+      added.push({ oldPageUuid: uuid, insertAfter: newIndex, redir: newIndex });
+    }
+  });
+
+  return added;
 }
 
 /**
@@ -36,6 +91,7 @@ export function buildPageMapping(
   oldContent: DocumentContent
 ): PageMappingResult[] {
   const results: PageMappingResult[] = [];
+  const templatePages = getTemplatePages(oldContent);
 
   // Create a map of anchor -> new page index
   const newAnchorMap = new Map<string, number>();
@@ -46,9 +102,10 @@ export function buildPageMapping(
   // Match old pages to new pages by anchor
   for (const { pageIndex: oldIndex, anchor } of oldAnchors) {
     const newIndex = newAnchorMap.get(anchor);
-    if (newIndex !== undefined && oldIndex < oldContent.pages.length) {
+    const oldPageUuid = templatePages.get(oldIndex);
+    if (newIndex !== undefined && oldPageUuid !== undefined) {
       results.push({
-        oldPageUuid: oldContent.pages[oldIndex],
+        oldPageUuid,
         newPageUuid: '', // Will be filled in later
         oldPageIndex: oldIndex,
         newPageIndex: newIndex,
@@ -70,12 +127,11 @@ export function buildIndexBasedMapping(
   newPageCount: number
 ): PageMappingResult[] {
   const results: PageMappingResult[] = [];
-  const maxPages = Math.min(oldContent.pageCount, newPageCount);
 
-  for (let i = 0; i < maxPages; i++) {
-    if (i < oldContent.pages.length) {
+  for (const [i, oldPageUuid] of getTemplatePages(oldContent)) {
+    if (i < newPageCount) {
       results.push({
-        oldPageUuid: oldContent.pages[i],
+        oldPageUuid,
         newPageUuid: '', // Will be filled in by mapStrokes
         oldPageIndex: i,
         newPageIndex: i,
@@ -88,18 +144,25 @@ export function buildIndexBasedMapping(
   return results;
 }
 
+/** A .rm file has content if it's larger than just the header (44 bytes) */
+function hasStrokes(rmData: Uint8Array): boolean {
+  return rmData.length > 50;
+}
+
 /**
  * Map strokes from old .rm files to new pages
  *
  * @param oldPages - Map of page UUID -> .rm file data
  * @param mapping - Page mapping results
  * @param newPageCount - Total pages in new template
+ * @param addedPages - Pages added on the device to insert between the template pages
  * @returns Map of new page UUID -> .rm file data
  */
 export function mapStrokes(
   oldPages: Map<string, Uint8Array>,
   mapping: PageMappingResult[],
-  newPageCount: number
+  newPageCount: number,
+  addedPages: AddedPage[] = []
 ): { newPages: Map<string, Uint8Array>; newContent: DocumentContent } {
   const newPages = new Map<string, Uint8Array>();
 
@@ -123,8 +186,7 @@ export function mapStrokes(
     foundRm++;
 
     // Copy the .rm file directly - no need to parse/rewrite since we're not transforming strokes
-    // The file has content if it's larger than just the header (44 bytes)
-    result.hasStrokes = oldRmData.length > 50;
+    result.hasStrokes = hasStrokes(oldRmData);
 
     if (result.hasStrokes) {
       withStrokes++;
@@ -138,24 +200,35 @@ export function mapStrokes(
   const strokeMappings = mapping.filter(m => m.hasStrokes).slice(0, 10);
   console.log(`[MAPSTROKES] Sample stroke mappings (old->new):`, strokeMappings.map(m => `${m.oldPageIndex}:${m.anchor}->${m.newPageIndex}`));
 
-  // Log any unmapped pages that had .rm files
-  if (oldPages.size > foundRm) {
-    const mappedUuids = new Set(mapping.map((m) => m.oldPageUuid));
-    const unmappedWithRm: string[] = [];
-    for (const uuid of oldPages.keys()) {
-      if (!mappedUuids.has(uuid)) {
-        unmappedWithRm.push(uuid);
-      }
+  // Lay out the new document, with added pages after the template page they belong to
+  const addedByPosition = new Map<number, AddedPage[]>();
+  for (const page of addedPages) {
+    addedByPosition.set(page.insertAfter, [...(addedByPosition.get(page.insertAfter) ?? []), page]);
+  }
+  const pages: string[] = [];
+  const redirs: (number | null)[] = [];
+  for (let i = -1; i < newPageCount; i++) {
+    if (i >= 0) {
+      pages.push(newPageUuids[i]);
+      redirs.push(i);
     }
-    console.log(`[MAPSTROKES] ${unmappedWithRm.length} pages with .rm files were not mapped (likely on unanchored pages)`);
+    for (const page of addedByPosition.get(i) ?? []) {
+      const uuid = generateUuid();
+      pages.push(uuid);
+      redirs.push(page.redir);
+      const rmData = oldPages.get(page.oldPageUuid);
+      if (rmData && hasStrokes(rmData)) newPages.set(uuid, rmData);
+    }
   }
 
   // Create new content structure
   const newContent: DocumentContent = {
     fileType: 'pdf',
     formatVersion: 2,
-    pageCount: newPageCount,
-    pages: newPageUuids,
+    originalPageCount: newPageCount,
+    pageCount: pages.length,
+    pages,
+    redirs,
     orientation: 'portrait',
   };
 
@@ -240,7 +313,13 @@ export interface MigrationOutput {
     totalOldPages: number;
     totalNewPages: number;
     mappedPages: number;
+    /** Template pages with handwriting that were carried over */
     pagesWithStrokes: number;
+    /** Pages added on the device that were carried over */
+    addedPages: number;
+    addedPagesWithStrokes: number;
+    /** Pages with handwriting that have no matching page in the new template */
+    unmatchedPagesWithStrokes: number;
   };
 }
 
@@ -268,11 +347,14 @@ export function migrateDocument(input: MigrationInput): MigrationOutput {
     console.log(`[MIGRATE] Index-based mapping: ${mapping.length} pages mapped`);
   }
 
+  const addedPages = findAddedPages(input.oldContent, mapping);
+
   // Map strokes to new pages
   const { newPages, newContent } = mapStrokes(
     input.oldRmFiles,
     mapping,
-    input.newPageCount
+    input.newPageCount,
+    addedPages
   );
 
   // Create metadata
@@ -294,6 +376,12 @@ export function migrateDocument(input: MigrationInput): MigrationOutput {
 
   // Calculate summary
   const pagesWithStrokes = mapping.filter((m) => m.hasStrokes).length;
+  const pageHasStrokes = (uuid: string) => {
+    const rmData = input.oldRmFiles.get(uuid);
+    return rmData !== undefined && hasStrokes(rmData);
+  };
+  const addedPagesWithStrokes = addedPages.filter((p) => pageHasStrokes(p.oldPageUuid)).length;
+  const oldPagesWithStrokes = input.oldContent.pages.filter(pageHasStrokes).length;
 
   return {
     content: serializeContent(newContent),
@@ -305,6 +393,9 @@ export function migrateDocument(input: MigrationInput): MigrationOutput {
       totalNewPages: input.newPageCount,
       mappedPages: mapping.length,
       pagesWithStrokes,
+      addedPages: addedPages.length,
+      addedPagesWithStrokes,
+      unmatchedPagesWithStrokes: oldPagesWithStrokes - pagesWithStrokes - addedPagesWithStrokes,
     },
   };
 }

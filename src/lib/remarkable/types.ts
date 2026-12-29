@@ -149,6 +149,11 @@ export interface DocumentContent {
   originalPageCount?: number;
   pageCount: number;
   pages: string[];  // UUIDs of pages
+  /**
+   * PDF page index shown behind each entry in `pages`, or null for a blank page added on the device.
+   * When missing, page N shows PDF page N.
+   */
+  redirs?: (number | null)[];
   pageTags?: string[];
   sizeInBytes?: string;
   tags?: string[];
