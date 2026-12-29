@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { page } from '$app/stores';
+	import { page } from '$app/state';
 </script>
 
 <div class="error-container">
-	<h1>{$page.status}</h1>
-	<p>{$page.error?.message || 'An error occurred'}</p>
-	<pre>{JSON.stringify($page.error, null, 2)}</pre>
+	<h1>{page.status}</h1>
+	<p>{page.error?.message || 'An error occurred'}</p>
+	<pre>{JSON.stringify(page.error, null, 2)}</pre>
 </div>
 
 <style>

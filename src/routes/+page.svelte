@@ -1,16 +1,16 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { base } from '$app/paths';
+	import { resolve } from '$app/paths';
 	import dayjs from 'dayjs';
 	import { PDFDocument, PDFName, PDFHexString, PDFString, PDFRef, decodePDFRawStream } from 'pdf-lib';
-	import { DEVICES, getDevicesByCategory } from '$lib/devices';
-	import { DEFAULT_CONFIG, type RapidInkConfig, type Habit, type Collection, type NavigationLink } from '$lib/config';
-	import { parseICalEvents } from '$lib/ical';
-	import { COUNTRIES, STATES, hasStates, getStatesForCountry } from '$lib/holidays';
-	import type { GeneratorProgress } from '$lib/pdf/generator';
-	import { extractHandwriting, attachHandwriting, compareConfigs, type HandwritingData, type ConfigDiff } from '$lib/pdf/upgrade';
-	import { getDocumentZipInfo, loadDocumentFromZip, createDocumentZip, type DocumentZipInfo } from '$lib/remarkable';
-	import { migrateDocument, type PageAnchor } from '$lib/remarkable';
+	import { DEVICES, getDevicesByCategory } from '#lib/devices.ts';
+	import { DEFAULT_CONFIG, type RapidInkConfig, type Habit, type Collection, type NavigationLink } from '#lib/config.ts';
+	import { parseICalEvents } from '#lib/ical.ts';
+	import { COUNTRIES, STATES, hasStates, getStatesForCountry } from '#lib/holidays.ts';
+	import type { GeneratorProgress } from '#lib/pdf/generator.ts';
+	import { extractHandwriting, attachHandwriting, compareConfigs, type HandwritingData, type ConfigDiff } from '#lib/pdf/upgrade.ts';
+	import { getDocumentZipInfo, loadDocumentFromZip, createDocumentZip, type DocumentZipInfo } from '#lib/remarkable/index.ts';
+	import { migrateDocument, type PageAnchor } from '#lib/remarkable/index.ts';
 
 	let config: RapidInkConfig = { ...DEFAULT_CONFIG };
 	let generating = false;
@@ -83,7 +83,7 @@
 		userMessage = null;
 
 		try {
-			const { generatePDF } = await import('$lib/pdf/generator');
+			const { generatePDF } = await import('#lib/pdf/generator.ts');
 
 			// Create config for generation
 			let genConfig = { ...config };
@@ -105,7 +105,7 @@
 
 			const pdfBytes = await generatePDF(genConfig, (p) => {
 				progress = p;
-			}, base);
+			}, resolve('/').replace(/\/$/, ''));
 
 			// If we have imported handwriting and preservation is enabled, attach it to the generated PDF
 			let finalPdfBytes = pdfBytes;
@@ -593,7 +593,7 @@
 			const doc = await loadDocumentFromZip(deviceSyncZipData);
 
 			// Generate the new PDF template
-			const { generatePDF, extractPageAnchors, reconstructAnchorsFromConfig } = await import('$lib/pdf/generator');
+			const { generatePDF, extractPageAnchors, reconstructAnchorsFromConfig } = await import('#lib/pdf/generator.ts');
 			const pdfBytes = await generatePDF(config, (p) => {
 				progress = p;
 			});
@@ -686,7 +686,7 @@
 	<div class="config-panel">
 		<div class="page-header">
 			<h1>RapidInk</h1>
-			<a href="{base}/docs" class="docs-link">Documentation</a>
+			<a href="{resolve('/docs')}" class="docs-link">Documentation</a>
 		</div>
 		<div class="accordion">
 			<!-- General Settings -->
@@ -1258,7 +1258,7 @@
 					<p class="form-hint mb-2">
 						<strong>Preserve Editable Handwriting</strong><br>
 						Unlike PDF export, this workflow preserves your handwriting as editable strokes.
-						Requires <a href="{base}/docs#notes-preservation">SSH access</a> to your reMarkable.
+						Requires <a href="{resolve('/docs')}#notes-preservation">SSH access</a> to your reMarkable.
 					</p>
 
 					<!-- Step indicators -->
@@ -1288,7 +1288,7 @@
 							<pre class="command-block"><code>scp -r root@10.11.99.1:/home/root/.local/share/remarkable/xochitl/UUID ./my-doc
 zip -r my-doc.zip my-doc/</code></pre>
 							<p style="font-size: 0.85em; color: var(--text-muted); margin: 8px 0;">
-								Replace UUID with your document's folder name. See <a href="{base}/docs#notes-preservation">docs</a> to find it.
+								Replace UUID with your document's folder name. See <a href="{resolve('/docs')}#notes-preservation">docs</a> to find it.
 							</p>
 							<label class="upload-zone">
 								<input type="file" accept=".zip" on:change={handleDeviceSyncUpload} />
