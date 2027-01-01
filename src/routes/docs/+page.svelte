@@ -69,6 +69,17 @@
 				<li><strong>Generate PDF</strong> - Click "Generate PDF" and wait for processing</li>
 				<li><strong>Transfer to device</strong> - Upload via USB, cloud sync, or email</li>
 			</ol>
+			<h3>Monthly and Quarterly Planners</h3>
+			<p>
+				Set <strong>Length</strong> to 1 month or 3 months to make a smaller planner, starting from the month you choose.
+				Turn off <strong>Include year-round pages</strong> to leave out pages like goals, collections and notes, so they
+				aren't repeated in every file. Links only work within a single PDF.
+			</p>
+			<p>
+				To restore a previous planner's settings for the next month, import it, change the start month, and turn off
+				<strong>Preserve handwriting</strong> if it appears. Otherwise, notes on the monthly and habit pages are copied to the new month.
+			</p>
+
 			<h3>Importing Previous Settings</h3>
 			<p>
 				If you have a previously generated RapidInk PDF, click "Import Template" to restore

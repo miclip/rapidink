@@ -6,7 +6,7 @@
 	import { DEVICES, getDevicesByCategory } from '#lib/devices.ts';
 	import { DEFAULT_CONFIG, type RapidInkConfig, type Habit, type Collection, type NavigationLink } from '#lib/config.ts';
 	import { parseICalEvents } from '#lib/ical.ts';
-	import { getPlannerRange, getPlannerYearLabel } from '#lib/period.ts';
+	import { getPlannerFilename, getPlannerLabel, getPlannerRange } from '#lib/period.ts';
 	import { COUNTRIES, STATES, hasStates, getStatesForCountry } from '#lib/holidays.ts';
 	import type { GeneratorProgress } from '#lib/pdf/generator.ts';
 	import { extractHandwriting, attachHandwriting, compareConfigs, type HandwritingData, type ConfigDiff } from '#lib/pdf/upgrade.ts';
@@ -17,9 +17,19 @@
 	let generating = false;
 	let progress: GeneratorProgress | null = null;
 	let pdfUrl: string | null = null;
-	let isSampleMode = true; // Default to sample mode for review
+	let pdfFilename = '';
+	let isSampleMode = true; // Whether the current PDF is a sample
 
 	$: plannerRange = getPlannerRange(config);
+	$: plannerLabel = getPlannerLabel(config);
+	$: isShortPlanner = config.monthCount < 12;
+
+	// An imported planner moves to the current planning year. Shorter planners keep their own
+	// year, since they're about specific months.
+	function getImportedYear(imported: Partial<RapidInkConfig>): number {
+		const isShort = imported.monthCount && imported.monthCount < 12;
+		return isShort && imported.year ? imported.year : DEFAULT_CONFIG.year;
+	}
 	let userMessage: { type: 'success' | 'warning' | 'error'; text: string } | null = null;
 
 	// Imported template state (for handwriting preservation)
@@ -79,7 +89,8 @@
 		openSections[section] = !openSections[section];
 	}
 
-	async function handleGenerate() {
+	async function handleGenerate(sample: boolean) {
+		isSampleMode = sample;
 		generating = true;
 		progress = null;
 		pdfUrl = null;
@@ -89,7 +100,7 @@
 			const { generatePDF } = await import('#lib/pdf/generator.ts');
 
 			// Create config for generation
-			let genConfig = { ...config };
+			let genConfig: RapidInkConfig = { ...config, sampleMonthCount: undefined };
 
 			if (isSampleMode) {
 				// Sample mode: generate preview for first month
@@ -116,8 +127,13 @@
 				progress = { phase: 'attach', current: 95, total: 100, message: 'Attaching handwriting...' };
 
 				const newPdf = await PDFDocument.load(pdfBytes);
+				const coversSameMonths = !importedOriginalConfig || (
+					importedOriginalConfig.startMonth === config.startMonth &&
+					importedOriginalConfig.monthCount === config.monthCount
+				);
 				const attachResult = await attachHandwriting(newPdf, importedHandwriting, {
-					originalPageCount: importedPageCount ?? undefined
+					// Matching by page position only makes sense between planners covering the same months
+					originalPageCount: coversSameMonths ? importedPageCount ?? undefined : undefined
 				});
 				finalPdfBytes = await newPdf.save();
 
@@ -129,13 +145,14 @@
 				} else if (attachResult.unmatched.length > 0) {
 					userMessage = {
 						type: 'warning',
-						text: `Could not match handwriting to any pages.${isSampleMode ? ' Try generating full year first.' : ''}`
+						text: `Could not match handwriting to any pages.${isSampleMode ? ' Try generating the full planner first.' : ''}`
 					};
 				}
 			}
 
 			const blob = new Blob([finalPdfBytes as BlobPart], { type: 'application/pdf' });
 			pdfUrl = URL.createObjectURL(blob);
+			pdfFilename = `${getPlannerFilename(genConfig)}.pdf`;
 		} catch (err) {
 			console.error('PDF generation failed:', err);
 			alert('Failed to generate PDF. Check console for details.');
@@ -148,13 +165,8 @@
 		if (!pdfUrl) return;
 		const a = document.createElement('a');
 		a.href = pdfUrl;
-		a.download = `rapidink-${getPlannerYearLabel(config)}${isSampleMode ? '-sample' : ''}.pdf`;
+		a.download = pdfFilename;
 		a.click();
-	}
-
-	async function handleGenerateFull() {
-		isSampleMode = false;
-		await handleGenerate();
 	}
 
 	function addHabit() {
@@ -403,12 +415,12 @@
 										collections: (imported.collections || DEFAULT_CONFIG.collections).map((c: { id: string; name: string; pages: number; template?: string }) => ({ ...c }))
 									};
 									// Update year based on current month (next year only after September)
-									const defaultYear = new Date().getMonth() >= 9 ? new Date().getFullYear() + 1 : new Date().getFullYear();
 									config = {
 										...DEFAULT_CONFIG,
 										...imported,
 										holidays: { ...DEFAULT_CONFIG.holidays, ...imported.holidays },
-										year: defaultYear
+										year: getImportedYear(imported),
+										sampleMonthCount: undefined
 									};
 									configFound = true;
 									break;
@@ -439,7 +451,7 @@
 						text: `Config imported! Found handwriting on ${handwriting.size} pages. Generate to preserve your notes.`
 					};
 				} else if (configFound) {
-					userMessage = { type: 'success', text: `Config imported! Year updated to ${config.year}` };
+					userMessage = { type: 'success', text: `Config imported! Planner set to ${plannerLabel}` };
 				} else if (hasHandwriting) {
 					userMessage = {
 						type: 'warning',
@@ -457,7 +469,7 @@
 			const text = await file.text();
 			try {
 				const imported = JSON.parse(text);
-				config = { ...DEFAULT_CONFIG, ...imported };
+				config = { ...DEFAULT_CONFIG, ...imported, sampleMonthCount: undefined };
 				await tick();
 				userMessage = { type: 'success', text: 'Config imported from JSON' };
 			} catch {
@@ -553,12 +565,12 @@
 					const extractedConfig = await extractConfigFromPdf(pdfDoc);
 					if (extractedConfig) {
 						// Apply extracted config, keeping current year logic
-						const defaultYear = new Date().getMonth() >= 9 ? new Date().getFullYear() + 1 : new Date().getFullYear();
 						config = {
 							...DEFAULT_CONFIG,
 							...extractedConfig,
 							holidays: { ...DEFAULT_CONFIG.holidays, ...extractedConfig.holidays },
-							year: defaultYear
+							year: getImportedYear(extractedConfig),
+							sampleMonthCount: undefined
 						};
 						userMessage = {
 							type: 'success',
@@ -777,6 +789,14 @@
 							</select>
 						</div>
 						<div class="col form-group">
+							<label class="form-label" for="month-count">Length</label>
+							<select id="month-count" bind:value={config.monthCount}>
+								<option value={12}>Full year</option>
+								<option value={3}>3 months</option>
+								<option value={1}>1 month</option>
+							</select>
+						</div>
+						<div class="col form-group">
 							<label class="form-label" for="week-start">Week Start</label>
 							<select id="week-start" bind:value={config.weekStart}>
 								<option value="monday">Monday</option>
@@ -784,9 +804,19 @@
 							</select>
 						</div>
 					</div>
-					{#if config.startMonth > 0 && plannerRange.start.isValid()}
+					{#if (config.startMonth > 0 || isShortPlanner) && plannerRange.start.isValid()}
 						<p class="form-hint">
-							Covers {plannerRange.start.format('MMMM YYYY')} to {plannerRange.end.format('MMMM YYYY')}
+							Covers {plannerRange.start.format('MMMM YYYY')}{#if config.monthCount > 1}{' '}to {plannerRange.end.format('MMMM YYYY')}{/if}
+						</p>
+					{/if}
+					{#if isShortPlanner}
+						<label class="checkbox-label">
+							<input id="year-round-pages" type="checkbox" bind:checked={config.includeYearRoundPages} />
+							Include year-round pages
+						</label>
+						<p class="form-hint">
+							Cover, guide, intention, goals, future log, collections and notes. Turn off to keep them in one
+							planner instead of repeating them in each. Links only work within a single PDF.
 						</p>
 					{/if}
 
@@ -1448,26 +1478,36 @@ ssh root@10.11.99.1 systemctl restart xochitl</code></pre>
 
 		<!-- Generation Buttons -->
 		<div class="mt-2">
-			<button
-				class="btn btn-generate btn-lg"
-				style="width: 100%;"
-				on:click={handleGenerate}
-				disabled={generating}
-			>
-				{generating ? 'Generating...' : 'Generate Sample (1 Month Preview)'}
-			</button>
+			{#if config.monthCount > 1}
+				<button
+					class="btn btn-generate btn-lg"
+					style="width: 100%;"
+					on:click={() => handleGenerate(true)}
+					disabled={generating}
+				>
+					{generating ? 'Generating...' : 'Generate Sample (1 Month Preview)'}
+				</button>
+			{/if}
 
 			<button
 				class="btn btn-generate btn-lg mt-1"
 				style="width: 100%;"
-				on:click={handleGenerateFull}
-				disabled={generating || !pdfUrl}
+				on:click={() => handleGenerate(false)}
+				disabled={generating || (!isShortPlanner && !pdfUrl)}
 			>
-				Generate Full Year PDF
+				{#if !isShortPlanner}
+					Generate Full Year PDF
+				{:else if generating && config.monthCount === 1}
+					Generating...
+				{:else}
+					Generate {plannerLabel} PDF
+				{/if}
 			</button>
-			<p class="form-hint text-center mt-1">
-				Full year generation may take 1-2 minutes.
-			</p>
+			{#if !isShortPlanner}
+				<p class="form-hint text-center mt-1">
+					Full year generation may take 1-2 minutes.
+				</p>
+			{/if}
 
 			<p class="form-hint text-center mt-1">
 				<strong>100% client-side</strong> — nothing is logged or sent to any server.
@@ -1502,7 +1542,7 @@ ssh root@10.11.99.1 systemctl restart xochitl</code></pre>
 			{:else}
 				<div class="preview-placeholder">
 					<p>PDF preview will appear here</p>
-					<p class="text-muted">Click "Generate Sample" to create a quick preview</p>
+					<p class="text-muted">Click "Generate {config.monthCount > 1 ? 'Sample' : plannerLabel}" to create a {config.monthCount > 1 ? 'quick preview' : 'PDF'}</p>
 				</div>
 			{/if}
 		</div>

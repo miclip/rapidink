@@ -58,6 +58,12 @@ export function compareConfigs(original: RapidInkConfig, updated: RapidInkConfig
 		const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 		unsafeChanges.push(`Start month: ${months[original.startMonth]} → ${months[updated.startMonth]}`);
 	}
+	if ((original.monthCount || 12) !== (updated.monthCount || 12)) {
+		unsafeChanges.push(`Planner length: ${original.monthCount || 12} → ${updated.monthCount || 12} months`);
+	}
+	if (original.includeYearRoundPages !== updated.includeYearRoundPages) {
+		unsafeChanges.push(`Year-round pages: ${fmt(updated.includeYearRoundPages)}`);
+	}
 
 	// Page toggles (affect page count)
 	if (original.enableCover !== updated.enableCover) {

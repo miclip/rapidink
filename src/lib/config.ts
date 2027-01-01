@@ -80,6 +80,7 @@ export interface RapidInkConfig {
 	// Calendar settings
 	year: number;
 	startMonth: number; // 0-11 (January = 0)
+	monthCount: number; // Planner length in months (12 = full year)
 	weekStart: WeekStart;
 	locale: string;
 	dateFormat: DateFormat;
@@ -98,8 +99,12 @@ export interface RapidInkConfig {
 	enableCollections: boolean;
 	enableNotesPages: boolean;
 
+	// For planners shorter than a year: whether to include the pages that aren't tied to
+	// a month (cover, guide, intention, goals, future log, collections, notes)
+	includeYearRoundPages: boolean;
+
 	// Sample mode - limit pages for preview
-	sampleMonthCount?: number; // 0 or undefined = all 12 months
+	sampleMonthCount?: number; // 0 or undefined = the whole planner
 
 	// Navigation
 	navigationLinks: NavigationLink[];
@@ -172,6 +177,8 @@ export const DEFAULT_CONFIG: RapidInkConfig = {
 
 	year: new Date().getMonth() >= 9 ? new Date().getFullYear() + 1 : new Date().getFullYear(),
 	startMonth: 0, // January
+	monthCount: 12,
+	includeYearRoundPages: true,
 	weekStart: 'monday',
 	locale: 'en-US',
 	dateFormat: 'long',
