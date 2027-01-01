@@ -1,4 +1,20 @@
-import { PDFDocument, PDFPage, rgb, StandardFonts, PDFFont, PDFImage, PDFName, PDFString } from 'pdf-lib';
+import {
+	PDFDocument,
+	PDFPage,
+	rgb,
+	StandardFonts,
+	PDFFont,
+	PDFImage,
+	PDFName,
+	PDFString,
+	drawEllipse,
+	drawLine,
+	drawObject,
+	popGraphicsState,
+	pushGraphicsState,
+	setGraphicsState
+} from 'pdf-lib';
+import type { PDFOperator, PDFRef } from 'pdf-lib';
 import type { PageAnchor } from '../remarkable';
 import dayjs from 'dayjs';
 import weekOfYear from 'dayjs/plugin/weekOfYear';
@@ -105,6 +121,8 @@ interface GeneratorContext {
 	holidays: Map<string, Holiday>;
 	// Flow diagram image for guide page
 	flowDiagramImage?: PDFImage;
+	// Dots, grid or lines shared by all pages, created on first use
+	backgroundRef?: PDFRef;
 	// Scale factor for responsive layouts (1.0 = Paper Pro reference size)
 	scale: number;
 }
@@ -537,60 +555,70 @@ function addPage(ctx: GeneratorContext, anchor?: string): PDFPage {
 	return page;
 }
 
+/**
+ * Draw the page background. It's the same on every page, so it's stored in the PDF once and
+ * referenced from each page; drawing every dot on every page made large planners huge and slow.
+ */
 function drawDotGrid(page: PDFPage, ctx: GeneratorContext) {
-	const { config, margins, pageWidth, pageHeight } = ctx;
-	if (config.dotStyle === 'blank') return;
+	if (ctx.config.dotStyle === 'blank') return;
 
+	ctx.backgroundRef ??= createBackground(ctx);
+	const name = page.node.newXObject('Background', ctx.backgroundRef);
+	page.pushOperators(pushGraphicsState(), drawObject(name), popGraphicsState());
+}
+
+function createBackground(ctx: GeneratorContext): PDFRef {
+	const { config, doc, margins, pageWidth, pageHeight } = ctx;
 	const spacing = (config.dotSpacing / 25.4) * 72; // mm to points
-	const dotColor = textColor(ctx);
+	const color = textColor(ctx);
 
 	const startX = margins.left;
 	const startY = margins.bottom;
 	const endX = pageWidth - margins.right;
 	const endY = pageHeight - margins.top - 30; // Leave room for header
 
+	const operators: PDFOperator[] = [setGraphicsState('Opacity')];
+	const addLine = (start: { x: number; y: number }, end: { x: number; y: number }) => {
+		operators.push(...drawLine({ start, end, thickness: 0.25, color, dashArray: [], dashPhase: 0 }));
+	};
+
 	if (config.dotStyle === 'dots') {
+		const radius = config.dotSize * 0.5;
 		for (let x = startX; x <= endX; x += spacing) {
 			for (let y = startY; y <= endY; y += spacing) {
-				page.drawCircle({
-					x,
-					y,
-					size: config.dotSize * 0.5,
-					color: dotColor,
-					opacity: config.dotOpacity
-				});
+				operators.push(
+					...drawEllipse({
+						x,
+						y,
+						xScale: radius,
+						yScale: radius,
+						color,
+						borderColor: undefined,
+						borderWidth: 0
+					})
+				);
 			}
 		}
-	} else if (config.dotStyle === 'grid') {
+	}
+	if (config.dotStyle === 'grid') {
 		for (let x = startX; x <= endX; x += spacing) {
-			page.drawLine({
-				start: { x, y: startY },
-				end: { x, y: endY },
-				thickness: 0.25,
-				color: dotColor,
-				opacity: config.dotOpacity
-			});
-		}
-		for (let y = startY; y <= endY; y += spacing) {
-			page.drawLine({
-				start: { x: startX, y },
-				end: { x: endX, y },
-				thickness: 0.25,
-				color: dotColor,
-				opacity: config.dotOpacity
-			});
-		}
-	} else if (config.dotStyle === 'lines') {
-		for (let y = startY; y <= endY; y += spacing) {
-			page.drawLine({
-				start: { x: startX, y },
-				end: { x: endX, y },
-				thickness: 0.25,
-				color: dotColor,
-				opacity: config.dotOpacity
-			});
+			addLine({ x, y: startY }, { x, y: endY });
 		}
 	}
+	if (config.dotStyle === 'grid' || config.dotStyle === 'lines') {
+		for (let y = startY; y <= endY; y += spacing) {
+			addLine({ x: startX, y }, { x: endX, y });
+		}
+	}
+
+	return doc.context.register(
+		doc.context.formXObject(operators, {
+			BBox: [0, 0, pageWidth, pageHeight],
+			Resources: {
+				ExtGState: { Opacity: { Type: 'ExtGState', ca: config.dotOpacity, CA: config.dotOpacity } }
+			}
+		})
+	);
 }
 
 // Navigation link sets for different page types (ordered by workflow)
