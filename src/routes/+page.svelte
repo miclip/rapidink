@@ -1503,11 +1503,6 @@ ssh root@10.11.99.1 systemctl restart xochitl</code></pre>
 					Generate {plannerLabel} PDF
 				{/if}
 			</button>
-			{#if !isShortPlanner}
-				<p class="form-hint text-center mt-1">
-					Full year generation may take 1-2 minutes.
-				</p>
-			{/if}
 
 			<p class="form-hint text-center mt-1">
 				<strong>100% client-side</strong> — nothing is logged or sent to any server.
