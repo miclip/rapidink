@@ -480,29 +480,40 @@
 		const input = event.target as HTMLInputElement;
 		if (!input.files?.length) return;
 
-		const file = input.files[0];
-		const text = await file.text();
+		const files = Array.from(input.files);
+		input.value = '';
 
-		let events: typeof config.events;
-		try {
-			// Cover the planner year and the next, so changing the year by one doesn't need a re-import
-			events = parseICalEvents(text, {
-				from: `${config.year}-01-01`,
-				to: `${config.year + 1}-12-31`
-			});
-		} catch (error) {
-			console.error('Failed to parse calendar:', error);
-			alert('Could not read that calendar file');
-			return;
-		} finally {
-			input.value = '';
-		}
+		// Cover the planner year and the next, so changing the year by one doesn't need a re-import
+		const range = { from: `${config.year}-01-01`, to: `${config.year + 1}-12-31` };
 
 		// Skip events that are already there, so importing again only adds what's missing
-		const existing = new Set(config.events.map((e) => `${e.date}|${e.title}`));
-		const added = events.filter((e) => !existing.has(`${e.date}|${e.title}`));
+		const seen = new Set(config.events.map((e) => `${e.date}|${e.title}`));
+		const added: typeof config.events = [];
+		const failed: string[] = [];
+		for (const file of files) {
+			try {
+				for (const event of parseICalEvents(await file.text(), range)) {
+					const key = `${event.date}|${event.title}`;
+					if (seen.has(key)) continue;
+					seen.add(key);
+					added.push(event);
+				}
+			} catch (error) {
+				console.error(`Failed to parse calendar ${file.name}:`, error);
+				failed.push(file.name);
+			}
+		}
 		config.events = [...config.events, ...added];
-		alert(`Imported ${added.length} event days for ${config.year}-${config.year + 1}`);
+
+		const messages: string[] = [];
+		if (failed.length < files.length) {
+			const source = files.length > 1 ? ` from ${files.length - failed.length} calendars` : '';
+			messages.push(`Imported ${added.length} event days${source} for ${config.year}-${config.year + 1}`);
+		}
+		if (failed.length > 0) {
+			messages.push(`Could not read: ${failed.join(', ')}`);
+		}
+		alert(messages.join('\n\n'));
 	}
 
 	// Clear imported template data
@@ -838,8 +849,8 @@
 
 					<div class="form-group mt-2">
 						<label class="form-label" for="ical-import">Import Calendar Events</label>
-						<input id="ical-import" type="file" accept=".ics,.ical" on:change={handleImportICal} />
-						<p class="form-hint">Import .ics for specific events (year-specific)</p>
+						<input id="ical-import" type="file" accept=".ics,.ical" multiple on:change={handleImportICal} />
+						<p class="form-hint">Import one or more .ics files for specific events (year-specific)</p>
 					</div>
 				</div>
 			</div>
