@@ -4,7 +4,7 @@ import dayjs from 'dayjs';
 import weekOfYear from 'dayjs/plugin/weekOfYear';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import dayOfYear from 'dayjs/plugin/dayOfYear';
-import type { RapidInkConfig, Collection, CustomCode } from '../config';
+import type { RapidInkConfig, CalendarEvent, Collection, CustomCode } from '../config';
 import { getActiveCodesForDate, getActiveCodesForWeek, getDayLetter } from '../customCodes';
 import { DEVICES, pxToPoints, getContentWidth } from '../devices';
 import { PageRegistry, createInternalLink } from './links';
@@ -1707,6 +1707,17 @@ function drawWeekDayLinks(page: PDFPage, ctx: GeneratorContext, weekNumber: numb
 	}
 }
 
+// Keeps most of the daily page free for writing
+const MAX_EVENT_LINES = 10;
+
+/** Lines listing a day's events. When they don't all fit, the last line says how many are left out. */
+export function getEventLines(events: Pick<CalendarEvent, 'title'>[]): string[] {
+	const lines = events.map((event) => `o ${event.title}`);
+	if (lines.length <= MAX_EVENT_LINES) return lines;
+	const shown = lines.slice(0, MAX_EVENT_LINES - 1);
+	return [...shown, `+${lines.length - shown.length} more`];
+}
+
 function addDailyPage(ctx: GeneratorContext, date: dayjs.Dayjs) {
 	const { config } = ctx;
 	const dateStr = date.format('YYYY-MM-DD');
@@ -1755,8 +1766,8 @@ function addDailyPage(ctx: GeneratorContext, date: dayjs.Dayjs) {
 		eventY -= eventLineHeight;
 	}
 
-	for (const event of dayEvents.slice(0, 3)) {
-		page.drawText(`o ${event.title}`, {
+	for (const line of getEventLines(dayEvents)) {
+		page.drawText(line, {
 			x: margins.left + eventIndent,
 			y: eventY,
 			size: eventFontSize,

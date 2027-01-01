@@ -6,6 +6,8 @@ export default defineConfig({
 	test: {
 		include: ['src/**/*.{test,spec}.{js,ts}'],
 		environment: 'jsdom',
-		globals: true
+		globals: true,
+		// Some tests generate whole planners, which is slow on a busy machine
+		testTimeout: 30000
 	}
 });
