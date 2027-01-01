@@ -9,6 +9,16 @@ import { getActiveCodesForDate, getActiveCodesForWeek, getDayLetter } from '../c
 import { DEVICES, pxToPoints, getContentWidth } from '../devices';
 import { PageRegistry, createInternalLink } from './links';
 import { getHolidaysForYear, type Holiday } from '../holidays';
+import {
+	getPlannerDays,
+	getPlannerMonthIndex,
+	getPlannerWeek,
+	getPlannerWeeks,
+	getPlannerYearLabel,
+	getPlannerYears,
+	isInPlanner,
+	type PlannerWeek
+} from '../period';
 
 // Navigation icon mappings (short labels for nav bar)
 const NAV_ICONS: Record<string, string> = {
@@ -132,7 +142,8 @@ export function extractPageAnchors(pdf: PDFDocument): PageAnchor[] {
 
 /**
  * Reconstruct page anchors from a config without generating the PDF
- * Used as fallback for PDFs generated before anchor embedding was added
+ * Used as fallback for PDFs generated before anchor embedding was added, so it describes
+ * the page layout of that time and must not follow later changes to the generator
  */
 export function reconstructAnchorsFromConfig(config: RapidInkConfig): PageAnchor[] {
 	const anchors: PageAnchor[] = [];
@@ -331,16 +342,18 @@ export async function generatePDF(
 		// Image not available, will fall back to text
 	}
 
-	// Load holidays for the year
+	// Load holidays for every year the planner covers
 	const holidaysMap = new Map<string, Holiday>();
 	if (config.holidays?.enabled) {
-		const holidayList = getHolidaysForYear(
-			config.year,
-			config.holidays.country,
-			config.holidays.state || undefined
-		);
-		for (const h of holidayList) {
-			holidaysMap.set(h.date, h);
+		for (const year of getPlannerYears(config)) {
+			const holidayList = getHolidaysForYear(
+				year,
+				config.holidays.country,
+				config.holidays.state || undefined
+			);
+			for (const h of holidayList) {
+				holidaysMap.set(h.date, h);
+			}
 		}
 	}
 
@@ -420,42 +433,33 @@ export async function generatePDF(
 	}
 
 	if (config.enableWeeklyPages) {
-		// In sample mode, only generate weeks that fall within the sample months
-		const maxMonth = config.sampleMonthCount && config.sampleMonthCount > 0 ? config.sampleMonthCount - 1 : 11;
-		const lastSampleDate = dayjs(`${config.year}-${maxMonth + 1}-01`).endOf('month');
-		const lastWeekInSample = config.weekStart === 'monday' ? lastSampleDate.isoWeek() : lastSampleDate.week();
+		const weeks = getPlannerWeeks(config);
 
-		const weeksInYear = getWeeksInYear(config.year, config.weekStart);
-		const maxWeek = config.sampleMonthCount && config.sampleMonthCount > 0 ? lastWeekInSample : weeksInYear;
-
-		report('weekly', 0, maxWeek, 'Generating weekly pages...');
-		for (let week = 1; week <= maxWeek; week++) {
-			report('weekly', week, maxWeek, `Generating week ${week}...`);
+		report('weekly', 0, weeks.length, 'Generating weekly pages...');
+		weeks.forEach((week, i) => {
+			report('weekly', i + 1, weeks.length, `Generating week ${week.weekNumber}...`);
 			addWeeklyPages(ctx, week);
 			// Register 'weekly' alias pointing to first week
-			if (week === 1) {
-				const firstWeekPage = ctx.registry.getPage('week-1-action');
+			if (i === 0) {
+				const firstWeekPage = ctx.registry.getPage(`${week.anchor}-action`);
 				if (firstWeekPage) {
-					ctx.registry.registerPage('weekly', firstWeekPage, ctx.registry.getPageIndex('week-1-action')!);
+					ctx.registry.registerPage('weekly', firstWeekPage, ctx.registry.getPageIndex(`${week.anchor}-action`)!);
 				}
 			}
-		}
+		});
 	}
 
 	if (config.enableDailyPages) {
-		// In sample mode, only generate daily pages for the sample months
-		const maxMonth = config.sampleMonthCount && config.sampleMonthCount > 0 ? config.sampleMonthCount - 1 : 11;
-		const lastDate = dayjs(`${config.year}-${maxMonth + 1}-01`).endOf('month');
-		const totalDays = lastDate.dayOfYear();
+		const days = getPlannerDays(config);
 
-		report('daily', 0, totalDays, 'Generating daily pages...');
-		for (let day = 1; day <= totalDays; day++) {
-			const date = dayjs(`${config.year}-01-01`).dayOfYear(day);
-			if (day % 30 === 0 || totalDays < 60) {
-				report('daily', day, totalDays, `Generating ${date.format('MMM D')}...`);
+		report('daily', 0, days.length, 'Generating daily pages...');
+		days.forEach((date, i) => {
+			const day = i + 1;
+			if (day % 30 === 0 || days.length < 60) {
+				report('daily', day, days.length, `Generating ${date.format('MMM D')}...`);
 			}
 			addDailyPage(ctx, date);
-		}
+		});
 	}
 
 	if (config.enableCollections) {
@@ -688,8 +692,8 @@ function addCoverPage(ctx: GeneratorContext) {
 	const page = addPage(ctx, 'cover');
 	const { boldFont, pageWidth, pageHeight, config } = ctx;
 
-	// Use custom title or default to year
-	const title = config.coverTitle || `${config.year}`;
+	// Use custom title or default to the year(s) covered
+	const title = config.coverTitle || getPlannerYearLabel(config);
 	// Use custom subtitle or default to "Planner" (no branding)
 	const subtitle = config.coverSubtitle || 'Planner';
 
@@ -891,15 +895,14 @@ function addIndexPages(ctx: GeneratorContext) {
 		let currentDay = 1;
 		while (currentDay <= daysInMonth) {
 			const currentDate = monthDate.date(currentDay);
-			const weekNum = config.weekStart === 'monday' ? currentDate.isoWeek() : currentDate.week();
+			const { weekNumber: weekNum, anchor: weekAnchor } = getPlannerWeek(config, currentDate);
 			const weekStartDay = currentDay;
 
 			// Find end of this week in this month
 			let weekEndDay = currentDay;
 			while (weekEndDay < daysInMonth) {
 				const nextDate = monthDate.date(weekEndDay + 1);
-				const nextWeek = config.weekStart === 'monday' ? nextDate.isoWeek() : nextDate.week();
-				if (nextWeek !== weekNum) break;
+				if (getPlannerWeek(config, nextDate).anchor !== weekAnchor) break;
 				weekEndDay++;
 			}
 
@@ -934,7 +937,7 @@ function addIndexPages(ctx: GeneratorContext) {
 					y: y - s(ctx, 4),
 					width: endX - startX,
 					height: lineHeight,
-					targetAnchor: `week-${weekNum}-action`
+					targetAnchor: `${weekAnchor}-action`
 				});
 			}
 
@@ -1144,7 +1147,7 @@ function addGoalsPage(ctx: GeneratorContext) {
 }
 
 function addFutureLogPages(ctx: GeneratorContext) {
-	// Page 1: Jan-Jun
+	// Page 1: first six months
 	const page1 = addPage(ctx, 'future-log');
 	drawHeader(page1, ctx, 'Future Log', [], { navType: 'reference' });
 	drawDotGrid(page1, ctx);
@@ -1161,7 +1164,7 @@ function addFutureLogPages(ctx: GeneratorContext) {
 		const x = margins.left + col * colWidth;
 		const yPos = y - row * monthHeight;
 
-		const monthName = dayjs().month(i).format('MMMM');
+		const monthName = dayjs(new Date(ctx.config.year, (ctx.config.startMonth || 0) + i, 1)).format('MMMM');
 		const textWidth = boldFont.widthOfTextAtSize(monthName, futureLogFontSize);
 
 		page1.drawText(monthName, {
@@ -1190,7 +1193,7 @@ function addFutureLogPages(ctx: GeneratorContext) {
 		});
 	}
 
-	// Page 2: Jul-Dec
+	// Page 2: last six months
 	const page2 = addPage(ctx, 'future-log-2');
 	drawHeader(page2, ctx, 'Future Log', [], { navType: 'reference' });
 	drawDotGrid(page2, ctx);
@@ -1202,7 +1205,7 @@ function addFutureLogPages(ctx: GeneratorContext) {
 		const x = margins.left + col * colWidth;
 		const yPos = y - row * monthHeight;
 
-		const monthName = dayjs().month(i).format('MMMM');
+		const monthName = dayjs(new Date(ctx.config.year, (ctx.config.startMonth || 0) + i, 1)).format('MMMM');
 		const monthFontSize = s(ctx, 12);
 		const textWidth = boldFont.widthOfTextAtSize(monthName, monthFontSize);
 
@@ -1239,15 +1242,15 @@ function addMonthlyPages(ctx: GeneratorContext, month: number) {
 	const monthDate = dayjs(`${actualYear}-${actualMonth + 1}-01`);
 	const monthName = monthDate.format('MMMM');
 
-	// Get week number for first day of month
-	const firstWeekOfMonth = config.weekStart === 'monday' ? monthDate.isoWeek() : monthDate.week();
+	// Get week for first day of month
+	const firstWeekOfMonth = getPlannerWeek(config, monthDate);
 
 	// Timeline page
 	const timelinePage = addPage(ctx, `month-${month}-timeline`);
 	const habitAnchor = month === 0 ? 'habits' : `habits-${month}`;
 	const headerLinks = [{ label: 'Index', anchor: 'index' }];
 	if (config.enableWeeklyPages) {
-		headerLinks.push({ label: 'Week', anchor: `week-${firstWeekOfMonth}-action` });
+		headerLinks.push({ label: 'Week', anchor: `${firstWeekOfMonth.anchor}-action` });
 	}
 	drawHeader(timelinePage, ctx, monthName, headerLinks, { linkOverrides: { habits: habitAnchor } });
 
@@ -1272,7 +1275,7 @@ function addMonthlyPages(ctx: GeneratorContext, month: number) {
 		const dayText = `${day}`;
 		const dateStr = date.format('YYYY-MM-DD');
 		const holiday = ctx.holidays.get(dateStr);
-		const weekNum = config.weekStart === 'monday' ? date.isoWeek() : date.week();
+		const { weekNumber: weekNum, anchor: weekAnchor } = getPlannerWeek(config, date);
 
 		// Day number
 		const dayFontSize = s(ctx, 10);
@@ -1319,7 +1322,7 @@ function addMonthlyPages(ctx: GeneratorContext, month: number) {
 					y: y - 4,
 					width: weekNumWidth + 4,
 					height: lineHeight,
-					targetAnchor: `week-${weekNum}-action`
+					targetAnchor: `${weekAnchor}-action`
 				});
 			}
 
@@ -1515,31 +1518,28 @@ function addHabitTrackerPage(ctx: GeneratorContext, month: number) {
 	}
 }
 
-function addWeeklyPages(ctx: GeneratorContext, weekNumber: number) {
+function addWeeklyPages(ctx: GeneratorContext, week: PlannerWeek) {
 	const { config } = ctx;
-	const weekStart = getWeekStartDate(config.year, weekNumber, config.weekStart);
+	const { start: weekStart, weekNumber, anchor } = week;
 
-	// Find the month to link to - use first day of week that's in the configured year
-	let monthToLink = weekStart.month();
-	for (let i = 0; i < 7; i++) {
-		const day = weekStart.add(i, 'day');
-		if (day.year() === config.year) {
-			monthToLink = day.month();
-			break;
-		}
+	// Find the month to link to - use first day of week that the planner covers
+	let firstDay = weekStart;
+	while (!isInPlanner(config, firstDay)) {
+		firstDay = firstDay.add(1, 'day');
 	}
+	const monthToLink = getPlannerMonthIndex(config, firstDay);
 
 	// Override nav links to point to current month/week
 	const linkOverrides: Record<string, string> = {
 		monthly: `month-${monthToLink}-timeline`,
-		weekly: `week-${weekNumber}-action`
+		weekly: `${anchor}-action`
 	};
 
 	// Action plan page
-	const actionPage = addPage(ctx, `week-${weekNumber}-action`);
+	const actionPage = addPage(ctx, `${anchor}-action`);
 	drawHeader(actionPage, ctx, `Weekly Action Plan`, [
 		{ label: 'Index', anchor: 'index' },
-		{ label: 'Month', anchor: `month-${weekStart.month()}-timeline` }
+		{ label: 'Month', anchor: `month-${monthToLink}-timeline` }
 	], { linkOverrides });
 
 	const { font, margins, pageHeight } = ctx;
@@ -1621,7 +1621,7 @@ function addWeeklyPages(ctx: GeneratorContext, weekNumber: number) {
 
 	// Reflection page
 	if (config.weeklyReflectionEnabled) {
-		const reflectionPage = addPage(ctx, `week-${weekNumber}-reflection`);
+		const reflectionPage = addPage(ctx, `${anchor}-reflection`);
 		drawHeader(reflectionPage, ctx, `Weekly Reflection`, [], { linkOverrides });
 
 		drawDotGrid(reflectionPage, ctx);
@@ -1653,12 +1653,12 @@ function drawWeekDayLinks(page: PDFPage, ctx: GeneratorContext, weekNumber: numb
 		const dayText = `${dayNum} ${dayLetter}`;
 		const dayTextWidth = font.widthOfTextAtSize(dayText, dayFontSize);
 		const isWeekend = date.day() === 0 || date.day() === 6;
-		const isInYear = date.year() === config.year;
+		const isInRange = isInPlanner(config, date);
 
-		// Color: not in year = very muted, weekend = muted, weekday = normal
+		// Color: not in planner = very muted, weekend = muted, weekday = normal
 		let dayColor;
-		if (!isInYear) {
-			dayColor = mutedTextColor(ctx, 0.85); // Muted for days outside year
+		if (!isInRange) {
+			dayColor = mutedTextColor(ctx, 0.85); // Muted for days outside the planner
 		} else if (isWeekend) {
 			dayColor = mutedTextColor(ctx, 0.85); // Muted for weekends
 		} else {
@@ -1673,8 +1673,8 @@ function drawWeekDayLinks(page: PDFPage, ctx: GeneratorContext, weekNumber: numb
 			color: dayColor
 		});
 
-		// Add link to daily page if enabled AND day is in the configured year
-		if (config.enableDailyPages && isInYear) {
+		// Add link to daily page if enabled AND the planner covers the day
+		if (config.enableDailyPages && isInRange) {
 			const dateStr = date.format('YYYY-MM-DD');
 			ctx.pendingLinks.push({
 				page,
@@ -1710,20 +1710,21 @@ function addDailyPage(ctx: GeneratorContext, date: dayjs.Dayjs) {
 
 	const page = addPage(ctx, `day-${dateStr}`);
 
-	const weekNumber = config.weekStart === 'monday' ? date.isoWeek() : date.week();
+	const monthAnchor = `month-${getPlannerMonthIndex(config, date)}-timeline`;
+	const weekAnchor = `${getPlannerWeek(config, date).anchor}-action`;
 
 	const headerLinks = [
 		{ label: 'Index', anchor: 'index' },
-		{ label: 'Month', anchor: `month-${date.month()}-timeline` }
+		{ label: 'Month', anchor: monthAnchor }
 	];
 	if (config.enableWeeklyPages) {
-		headerLinks.push({ label: 'Week', anchor: `week-${weekNumber}-action` });
+		headerLinks.push({ label: 'Week', anchor: weekAnchor });
 	}
 
 	// Override nav links to point to current month/week
 	const linkOverrides: Record<string, string> = {
-		monthly: `month-${date.month()}-timeline`,
-		weekly: `week-${weekNumber}-action`
+		monthly: monthAnchor,
+		weekly: weekAnchor
 	};
 
 	drawHeader(page, ctx, `${displayDate} ${dayOfWeek}`, headerLinks, { linkOverrides });
@@ -2101,18 +2102,6 @@ function getActualMonthYear(plannerMonth: number, baseYear: number, startMonth: 
 	const actualMonth = (startMonth + plannerMonth) % 12;
 	const yearOffset = Math.floor((startMonth + plannerMonth) / 12);
 	return { month: actualMonth, year: baseYear + yearOffset };
-}
-
-function getWeeksInYear(year: number, weekStart: 'sunday' | 'monday'): number {
-	const lastDay = dayjs(`${year}-12-31`);
-	return weekStart === 'monday' ? lastDay.isoWeek() : lastDay.week();
-}
-
-function getWeekStartDate(year: number, weekNumber: number, weekStart: 'sunday' | 'monday'): dayjs.Dayjs {
-	if (weekStart === 'monday') {
-		return dayjs().year(year).isoWeek(weekNumber).startOf('isoWeek');
-	}
-	return dayjs().year(year).week(weekNumber).startOf('week');
 }
 
 function formatDate(date: dayjs.Dayjs, format: string): string {
