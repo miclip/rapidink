@@ -6,6 +6,7 @@ Customizable bullet journal PDF generator for e-ink devices. Create personalized
 
 - **Device Optimized** - Presets for reMarkable Paper Pro, Supernote, Kindle Scribe, and more
 - **Flexible Layouts** - Monthly timelines, weekly spreads, daily pages with multiple layout options
+- **Full Year or by Month** - Generate a full year from any start month, or smaller 1 or 3 month planners
 - **Habit Tracking** - Built-in monthly habit tracker with customizable habits
 - **Custom Codes** - Define recurring events/tasks (e.g., G=Garbage, H=Hannah) with weekly/biweekly schedules that auto-populate on timeline, weekly, and daily pages
 - **Collections** - Create custom collections with various templates (dot grid, lined, checklist, blank) or import PDF templates

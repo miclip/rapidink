@@ -10,13 +10,15 @@ import { DEVICES, pxToPoints, getContentWidth } from '../devices';
 import { PageRegistry, createInternalLink } from './links';
 import { getHolidaysForYear, type Holiday } from '../holidays';
 import {
+	getMonthCount,
 	getPlannerDays,
+	getPlannerLabel,
 	getPlannerMonthIndex,
 	getPlannerWeek,
 	getPlannerWeeks,
-	getPlannerYearLabel,
 	getPlannerYears,
 	isInPlanner,
+	withoutExcludedPages,
 	type PlannerWeek
 } from '../period';
 
@@ -274,10 +276,11 @@ function getWeeksInYearStatic(year: number, weekStart: 'sunday' | 'monday'): num
 }
 
 export async function generatePDF(
-	config: RapidInkConfig,
+	plannerConfig: RapidInkConfig,
 	onProgress?: ProgressCallback,
 	basePath: string = ''
 ): Promise<Uint8Array> {
+	const config = withoutExcludedPages(plannerConfig);
 	const doc = await PDFDocument.create();
 
 	const device = DEVICES[config.device] || DEVICES['remarkable-1-2'];
@@ -409,7 +412,7 @@ export async function generatePDF(
 	}
 
 	if (config.enableMonthlyPages) {
-		const monthCount = config.sampleMonthCount && config.sampleMonthCount > 0 ? config.sampleMonthCount : 12;
+		const monthCount = getMonthCount(config);
 		report('monthly', 0, monthCount, 'Generating monthly pages...');
 		for (let month = 0; month < monthCount; month++) {
 			const { month: actualMonth, year: actualYear } = getActualMonthYear(month, config.year, config.startMonth || 0);
@@ -426,7 +429,7 @@ export async function generatePDF(
 	}
 
 	if (config.enableHabitTracker) {
-		const habitMonthCount = config.sampleMonthCount && config.sampleMonthCount > 0 ? config.sampleMonthCount : 12;
+		const habitMonthCount = getMonthCount(config);
 		for (let month = 0; month < habitMonthCount; month++) {
 			addHabitTrackerPage(ctx, month);
 		}
@@ -498,7 +501,7 @@ export async function generatePDF(
 
 	// Embed config as attachment
 	report('finalize', 0, 1, 'Embedding configuration...');
-	const configJson = JSON.stringify(config, null, 2);
+	const configJson = JSON.stringify(plannerConfig, null, 2);
 	const configBytes = new TextEncoder().encode(configJson);
 	// Create a clean Uint8Array to ensure pdf-lib compatibility
 	const attachment = new Uint8Array(configBytes.length);
@@ -692,12 +695,14 @@ function addCoverPage(ctx: GeneratorContext) {
 	const page = addPage(ctx, 'cover');
 	const { boldFont, pageWidth, pageHeight, config } = ctx;
 
-	// Use custom title or default to the year(s) covered
-	const title = config.coverTitle || getPlannerYearLabel(config);
+	// Use custom title or default to the period covered
+	const title = config.coverTitle || getPlannerLabel(config);
 	// Use custom subtitle or default to "Planner" (no branding)
 	const subtitle = config.coverSubtitle || 'Planner';
 
-	const titleSize = s(ctx, 48);
+	// Shrink titles that would run off the page
+	const availableWidth = pageWidth - ctx.margins.left - ctx.margins.right;
+	const titleSize = Math.min(s(ctx, 48), availableWidth / boldFont.widthOfTextAtSize(title, 1));
 	const subtitleSize = s(ctx, 24);
 
 	const titleWidth = boldFont.widthOfTextAtSize(title, titleSize);
@@ -760,7 +765,7 @@ function addIndexPages(ctx: GeneratorContext) {
 	const fontSize = s(ctx, 12);
 	const smallFontSize = s(ctx, 10);
 	const tinyFontSize = s(ctx, 9);
-	const monthCount = config.sampleMonthCount && config.sampleMonthCount > 0 ? config.sampleMonthCount : 12;
+	const monthCount = getMonthCount(config);
 	const contentWidth = pageWidth - margins.left - margins.right;
 
 	// Unified calendar index - one layout for monthly, weekly, daily

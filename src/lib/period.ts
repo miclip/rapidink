@@ -6,7 +6,20 @@ import type { RapidInkConfig } from './config';
 dayjs.extend(weekOfYear);
 dayjs.extend(isoWeek);
 
-type PeriodConfig = Pick<RapidInkConfig, 'year' | 'startMonth' | 'sampleMonthCount' | 'weekStart'>;
+type PeriodConfig = Pick<RapidInkConfig, 'year' | 'startMonth' | 'sampleMonthCount' | 'weekStart'> &
+	Partial<Pick<RapidInkConfig, 'monthCount'>>;
+
+/** Number of months the planner is meant to cover, ignoring sample mode. */
+function getPlannedMonthCount(config: PeriodConfig): number {
+	return config.monthCount && config.monthCount > 0 ? config.monthCount : 12;
+}
+
+/** Number of months to generate. */
+export function getMonthCount(config: PeriodConfig): number {
+	return config.sampleMonthCount && config.sampleMonthCount > 0
+		? config.sampleMonthCount
+		: getPlannedMonthCount(config);
+}
 
 export interface PlannerWeek {
 	start: dayjs.Dayjs;
@@ -17,9 +30,8 @@ export interface PlannerWeek {
 
 /** First and last day the planner covers. */
 export function getPlannerRange(config: PeriodConfig): { start: dayjs.Dayjs; end: dayjs.Dayjs } {
-	const monthCount = config.sampleMonthCount && config.sampleMonthCount > 0 ? config.sampleMonthCount : 12;
 	const start = dayjs(new Date(config.year, config.startMonth || 0, 1));
-	return { start, end: start.add(monthCount - 1, 'month').endOf('month').startOf('day') };
+	return { start, end: start.add(getMonthCount(config) - 1, 'month').endOf('month').startOf('day') };
 }
 
 export function isInPlanner(config: PeriodConfig, date: dayjs.Dayjs): boolean {
@@ -57,8 +69,8 @@ export function getPlannerWeek(config: PeriodConfig, date: dayjs.Dayjs): Planner
 export function getPlannerWeeks(config: PeriodConfig): PlannerWeek[] {
 	const range = getPlannerRange(config);
 	let week = getPlannerWeek(config, range.start);
-	// January planners begin at week 1, even if Jan 1 falls in the previous year's last ISO week
-	if (!config.startMonth && week.weekNumber !== 1) {
+	// Full January planners begin at week 1, even if Jan 1 falls in the previous year's last ISO week
+	if (!config.startMonth && getPlannedMonthCount(config) === 12 && week.weekNumber !== 1) {
 		week = getPlannerWeek(config, week.start.add(7, 'day'));
 	}
 
@@ -80,7 +92,43 @@ export function getPlannerDays(config: PeriodConfig): dayjs.Dayjs[] {
 	return days;
 }
 
-/** "2027", or "2027-2028" when a full planner runs into the next year. */
-export function getPlannerYearLabel(config: PeriodConfig): string {
-	return getPlannerYears(config).join('-');
+/**
+ * What the planner covers, for titles: "2027", "2027-2028", "March 2027" or "Jan-Mar 2027".
+ * A sample is labelled like the planner it previews.
+ */
+export function getPlannerLabel(config: PeriodConfig): string {
+	const planned = { ...config, sampleMonthCount: undefined };
+	const { start, end } = getPlannerRange(planned);
+	const monthCount = getMonthCount(planned);
+	if (monthCount === 12) return getPlannerYears(planned).join('-');
+	if (monthCount === 1) return start.format('MMMM YYYY');
+	return `${start.format(start.year() === end.year() ? 'MMM' : 'MMM YYYY')}-${end.format('MMM YYYY')}`;
+}
+
+/** Filename without extension: "rapidink-2027", "rapidink-2027-03" or "rapidink-2027-01-to-2027-03". */
+export function getPlannerFilename(config: PeriodConfig): string {
+	const planned = { ...config, sampleMonthCount: undefined };
+	const { start, end } = getPlannerRange(planned);
+	const monthCount = getMonthCount(planned);
+	const sample = config.sampleMonthCount ? '-sample' : '';
+	if (monthCount === 12) return `rapidink-${getPlannerLabel(planned)}${sample}`;
+	const months = monthCount === 1 ? [start] : [start, end];
+	return `rapidink-${months.map((m) => m.format('YYYY-MM')).join('-to-')}${sample}`;
+}
+
+/** Apply `includeYearRoundPages`: a short planner without them keeps only its index and dated pages. */
+export function withoutExcludedPages(config: RapidInkConfig): RapidInkConfig {
+	if (getPlannedMonthCount(config) === 12 || config.includeYearRoundPages !== false) return config;
+	const excluded = ['guide', 'intention', 'goals', 'future-log', 'collections', 'notes'];
+	return {
+		...config,
+		enableCover: false,
+		enableGuide: false,
+		enableIntention: false,
+		enableGoals: false,
+		enableFutureLog: false,
+		enableCollections: false,
+		enableNotesPages: false,
+		navigationLinks: config.navigationLinks.filter((link) => !excluded.includes(link.id))
+	};
 }

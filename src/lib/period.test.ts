@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	getPlannerDays,
+	getPlannerFilename,
+	getPlannerLabel,
 	getPlannerMonthIndex,
 	getPlannerWeek,
 	getPlannerWeeks,
-	getPlannerYearLabel,
 	getPlannerYears
 } from './period';
 
@@ -22,7 +23,7 @@ describe('planner period', () => {
 	it('covers the calendar year for a January start', () => {
 		const days = getPlannerDays(config()).map(iso);
 		expect([days.length, days[0], days.at(-1)]).toEqual([365, '2027-01-01', '2027-12-31']);
-		expect(getPlannerYearLabel(config())).toBe('2027');
+		expect(getPlannerLabel(config())).toBe('2027');
 	});
 
 	it('covers twelve months from a later start, including the leap day', () => {
@@ -31,7 +32,7 @@ describe('planner period', () => {
 		expect([days.length, days[0], days.at(-1)]).toEqual([366, '2027-07-01', '2028-06-30']);
 		expect(days).toContain('2028-02-29');
 		expect(getPlannerYears(july)).toEqual([2027, 2028]);
-		expect(getPlannerYearLabel(july)).toBe('2027-2028');
+		expect(getPlannerLabel(july)).toBe('2027-2028');
 	});
 
 	it('covers only the chosen month in sample mode', () => {
@@ -39,7 +40,31 @@ describe('planner period', () => {
 		const days = getPlannerDays(march).map(iso);
 		expect([days.length, days[0], days.at(-1)]).toEqual([31, '2027-03-01', '2027-03-31']);
 		expect(getPlannerWeeks(march).map((w) => w.weekNumber)).toEqual([9, 10, 11, 12, 13]);
-		expect(getPlannerYearLabel(config({ startMonth: 11, sampleMonthCount: 1 }))).toBe('2027');
+	});
+
+	it('covers one month, including the days before the first ISO week in January', () => {
+		const january = config({ monthCount: 1 });
+		expect(getPlannerDays(january).length).toBe(31);
+		expect(getPlannerWeeks(january).map((w) => w.anchor)).toEqual([
+			'week-2026-53', 'week-1', 'week-2', 'week-3', 'week-4'
+		]);
+	});
+
+	it('covers a quarter across New Year', () => {
+		const days = getPlannerDays(config({ startMonth: 10, monthCount: 3 })).map(iso);
+		expect([days.length, days[0], days.at(-1)]).toEqual([92, '2027-11-01', '2028-01-31']);
+	});
+
+	it.each([
+		[{}, '2027', 'rapidink-2027'],
+		[{ startMonth: 6 }, '2027-2028', 'rapidink-2027-2028'],
+		[{ startMonth: 6, sampleMonthCount: 1 }, '2027-2028', 'rapidink-2027-2028-sample'],
+		[{ startMonth: 2, monthCount: 1 }, 'March 2027', 'rapidink-2027-03'],
+		[{ monthCount: 3 }, 'Jan-Mar 2027', 'rapidink-2027-01-to-2027-03'],
+		[{ startMonth: 10, monthCount: 3 }, 'Nov 2027-Jan 2028', 'rapidink-2027-11-to-2028-01']
+	])('labels %o', (overrides, label, filename) => {
+		expect(getPlannerLabel(config(overrides))).toBe(label);
+		expect(getPlannerFilename(config(overrides))).toBe(filename);
 	});
 
 	it('numbers months by planner position', () => {
