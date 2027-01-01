@@ -9,6 +9,7 @@ import { getActiveCodesForDate, getActiveCodesForWeek, getDayLetter } from '../c
 import { DEVICES, pxToPoints, getContentWidth } from '../devices';
 import { PageRegistry, createInternalLink } from './links';
 import { getHolidaysForYear, type Holiday } from '../holidays';
+import { toPrintable, truncateToWidth, withPrintableText } from '../text';
 import {
 	getMonthCount,
 	getPlannerDays,
@@ -280,9 +281,9 @@ export async function generatePDF(
 	onProgress?: ProgressCallback,
 	basePath: string = ''
 ): Promise<Uint8Array> {
-	const config = withoutExcludedPages(plannerConfig);
 	const doc = await PDFDocument.create();
 
+	let config = withoutExcludedPages(plannerConfig);
 	const device = DEVICES[config.device] || DEVICES['remarkable-1-2'];
 
 	// Handle orientation - swap dimensions to match requested orientation
@@ -319,6 +320,10 @@ export async function generatePDF(
 			break;
 	}
 
+	// The built-in fonts only cover Western European characters
+	const supportedCharacters = new Set(font.getCharacterSet());
+	config = withPrintableText(config, supportedCharacters);
+
 	// Calculate scale factor early so we can use it for margins
 	const scale = pageHeight / REFERENCE_HEIGHT_PT;
 
@@ -352,7 +357,8 @@ export async function generatePDF(
 			const holidayList = getHolidaysForYear(
 				year,
 				config.holidays.country,
-				config.holidays.state || undefined
+				config.holidays.state || undefined,
+				(name) => toPrintable(name, supportedCharacters)
 			);
 			for (const h of holidayList) {
 				holidaysMap.set(h.date, h);
@@ -1754,9 +1760,12 @@ function addDailyPage(ctx: GeneratorContext, date: dayjs.Dayjs) {
 	const eventLineHeight = s(ctx, 14);
 	const eventFontSize = s(ctx, 11);
 	const eventIndent = s(ctx, 20);
+	const maxLineWidth = ctx.pageWidth - margins.right - margins.left - eventIndent;
+	const fitLine = (line: string) =>
+		truncateToWidth(line, maxLineWidth, (text) => font.widthOfTextAtSize(text, eventFontSize));
 
 	if (holiday) {
-		page.drawText(`o ${holiday.name}`, {
+		page.drawText(fitLine(`o ${holiday.name}`), {
 			x: margins.left + eventIndent,
 			y: eventY,
 			size: eventFontSize,
@@ -1767,7 +1776,7 @@ function addDailyPage(ctx: GeneratorContext, date: dayjs.Dayjs) {
 	}
 
 	for (const line of getEventLines(dayEvents)) {
-		page.drawText(line, {
+		page.drawText(fitLine(line), {
 			x: margins.left + eventIndent,
 			y: eventY,
 			size: eventFontSize,
@@ -1781,7 +1790,7 @@ function addDailyPage(ctx: GeneratorContext, date: dayjs.Dayjs) {
 	const activeCodes = getActiveCodesForDate(config.customCodes || [], date);
 	for (const code of activeCodes) {
 		const bullet = code.type === 'task' ? '•' : 'o';
-		page.drawText(`${bullet} ${code.description}`, {
+		page.drawText(fitLine(`${bullet} ${code.description}`), {
 			x: margins.left + eventIndent,
 			y: eventY,
 			size: eventFontSize,
