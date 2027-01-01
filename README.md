@@ -60,7 +60,7 @@ Devices marked with a checkbox have been tested.
 
 ## See Also
 
-Looking for a traditional planner instead of bullet journal style? Check out [ReCalendarJS](https://github.com/nicolaracco/recalendarjs) - an excellent customizable calendar generator for e-ink devices with classic planner layouts.
+Looking for a traditional planner instead of bullet journal style? Check out [ReCalendar](https://github.com/klimeryk/recalendar.js) - an excellent customizable calendar generator for e-ink devices with classic planner layouts.
 
 ## License
 
