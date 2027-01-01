@@ -147,7 +147,8 @@ export const STATES: Record<string, Record<string, string>> = {
 export function getHolidaysForYear(
 	year: number,
 	country: string,
-	state?: string
+	state?: string,
+	toPrintable: (name: string) => string = (name) => name
 ): Holiday[] {
 	const hd = new Holidays();
 
@@ -158,6 +159,13 @@ export function getHolidaysForYear(
 	}
 
 	const holidays = hd.getHolidays(year);
+	const englishNames = new Map(hd.getHolidays(year, 'en').map((h) => [`${h.date}|${h.rule}`, h.name]));
+
+	// Local names in scripts that can't be printed come back with "?", so use the English name
+	const getName = (h: (typeof holidays)[number]) => {
+		const name = toPrintable(h.name);
+		return name.includes('?') ? toPrintable(englishNames.get(`${h.date}|${h.rule}`) ?? h.name) : name;
+	};
 
 	return holidays
 		.filter((h) => h.type === 'public' || h.type === 'bank')
@@ -169,7 +177,7 @@ export function getHolidaysForYear(
 
 			return {
 				date: `${yyyy}-${mm}-${dd}`,
-				name: h.name,
+				name: getName(h),
 				type: h.type as Holiday['type']
 			};
 		});
