@@ -6,6 +6,7 @@
 	import { DEVICES, getDevicesByCategory } from '#lib/devices.ts';
 	import { DEFAULT_CONFIG, type RapidInkConfig, type Habit, type Collection, type NavigationLink } from '#lib/config.ts';
 	import { parseICalEvents } from '#lib/ical.ts';
+	import { getPlannerRange, getPlannerYearLabel } from '#lib/period.ts';
 	import { COUNTRIES, STATES, hasStates, getStatesForCountry } from '#lib/holidays.ts';
 	import type { GeneratorProgress } from '#lib/pdf/generator.ts';
 	import { extractHandwriting, attachHandwriting, compareConfigs, type HandwritingData, type ConfigDiff } from '#lib/pdf/upgrade.ts';
@@ -17,6 +18,8 @@
 	let progress: GeneratorProgress | null = null;
 	let pdfUrl: string | null = null;
 	let isSampleMode = true; // Default to sample mode for review
+
+	$: plannerRange = getPlannerRange(config);
 	let userMessage: { type: 'success' | 'warning' | 'error'; text: string } | null = null;
 
 	// Imported template state (for handwriting preservation)
@@ -145,7 +148,7 @@
 		if (!pdfUrl) return;
 		const a = document.createElement('a');
 		a.href = pdfUrl;
-		a.download = `rapidink-${config.year}${isSampleMode ? '-sample' : ''}.pdf`;
+		a.download = `rapidink-${getPlannerYearLabel(config)}${isSampleMode ? '-sample' : ''}.pdf`;
 		a.click();
 	}
 
@@ -770,6 +773,11 @@
 							</select>
 						</div>
 					</div>
+					{#if config.startMonth > 0 && plannerRange.start.isValid()}
+						<p class="form-hint">
+							Covers {plannerRange.start.format('MMMM YYYY')} to {plannerRange.end.format('MMMM YYYY')}
+						</p>
+					{/if}
 
 					<div class="row">
 						<div class="col form-group">
